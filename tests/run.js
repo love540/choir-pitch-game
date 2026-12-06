@@ -228,6 +228,51 @@ async function answer(page, right = true) {
     await ctx.close();
   }
 
+  // 7. 화면 점검 (가장 좁은 320px): 원이 찌그러지지 않는지, 12px보다 작은 글자, 흰 글자 대비
+  {
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+    await ctx.addInitScript(([key, value]) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem(key, value); sessionStorage.setItem('seeded', '1'); } window.confirm = () => true;
+      const AC = window.AudioContext; window.AudioContext = function (...a) { const c = new AC(...a); window.__ctx = c; return c; }; window.AudioContext.prototype = AC.prototype; },
+      [STORE, JSON.stringify({ games: { pitch: { unlocked: 3, best: { 1: 9 } }, chord: { unlocked: 2, best: {} } }, sfx: false, latency: 0, skills: { pitch: { s: 72, n: 9 }, chord: { s: 40, n: 9 }, rhythm: { s: null, n: 0 }, sing: { s: null, n: 0 } }, sessions: [] })]);
+    const page = await ctx.newPage();
+    await page.goto(PAGE);
+    await page.waitForTimeout(300);
+    const look = () => page.evaluate(() => {
+      const bad = [];
+      const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+      document.querySelectorAll('body *').forEach((el) => {
+        if (!shown(el) || el.closest('svg')) return;
+        const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
+        if (cs.borderRadius === '50%' && Math.abs(r.width - r.height) > 0.75) bad.push(`원이 찌그러짐 ${el.className} ${r.width.toFixed(1)}×${r.height.toFixed(1)}`);
+        const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        if (own && parseFloat(cs.fontSize) < 12) bad.push(`작은 글자 ${cs.fontSize} "${el.textContent.trim().slice(0, 12)}"`);
+      });
+      if (document.documentElement.scrollWidth > innerWidth) bad.push('가로 넘침');
+      return [...new Set(bad)];
+    });
+    const screens = [];
+    screens.push(['오늘', await look()]);
+    await page.click('#tabs button[data-tab="path"]'); await page.waitForTimeout(200); screens.push(['연습 길', await look()]);
+    await page.click('#tabs button[data-tab="practice"]'); screens.push(['자유 연습', await look()]);
+    await page.evaluate(() => document.querySelectorAll('.game-block')[0].querySelectorAll('.stage-btn')[2].click());
+    await page.waitForTimeout(200); screens.push(['기준음 문제', await look()]);
+    await page.click('#btn-menu');
+    await page.click('#tabs button[data-tab="today"]');
+    await page.click('#btn-session');
+    for (let i = 0; i < 10; i++) { await answer(page, i % 3 !== 0); if (i === 0) screens.push(['결과 알림', await look()]); await page.click('#btn-next'); await page.waitForTimeout(60); }
+    await page.waitForSelector('#screen-done:not([hidden])'); await page.waitForTimeout(1300);
+    screens.push(['축하 화면', await look()]);
+    for (const [name, bad] of screens) check(`화면 점검 320px · ${name}`, bad.length === 0, bad.join(' | '));
+    // 흰 글자를 얹는 토마토 버튼 대비 4.5:1 이상
+    const ratio = await page.evaluate(() => {
+      const lum = (c) => c.match(/\d+/g).slice(0, 3).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const bg = lum(getComputedStyle(document.getElementById('done-ok')).backgroundColor);
+      return (1.05) / (bg + 0.05);
+    });
+    check('토마토 버튼 위 흰 글자 대비 4.5:1 이상', ratio >= 4.5, ratio.toFixed(2));
+    await ctx.close();
+  }
+
   // 6. 예전 기록 옮기기 (기준음 청음만 있던 첫 버전 형식)
   {
     const { ctx, page } = await openApp(browser, { store: { unlocked: 3, best: { 1: 9, 2: 8 }, sfx: true } });

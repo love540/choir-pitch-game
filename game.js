@@ -1717,7 +1717,7 @@
 
   function renderPath() {
     const units = pathState();
-    const OFF = [18, 52, 30, 8, 42, 60, 24, 48];
+    const OFF = [14, 44, 26, 6, 36, 48, 20, 40]; // 오른쪽에 이름 자리가 남도록 48%까지만
     let k = 0;
     $('#path-full').innerHTML = '<svg id="path-trail" aria-hidden="true"></svg>' + units.map((u) => {
       const head = `<p class="unit"><span><b>${u.ui + 1}. ${u.title}</b> · ${u.passed === u.nodes.length ? '다 끝냄' : `${u.passed} / ${u.nodes.length}`}</span></p>`;
@@ -2040,7 +2040,7 @@
   // ---------- 새 버전 자동 반영 ----------
   // 주소는 항상 https://love540.github.io/choir-pitch-game 하나. 배포할 때 APP_VERSION, version.json,
   // html의 ?v= 숫자를 함께 올리면, 열려 있던 페이지도 다음에 열거나 돌아올 때 스스로 새 버전으로 바뀐다.
-  const APP_VERSION = 19;
+  const APP_VERSION = 20;
   async function checkForUpdate() {
     if (location.protocol === 'file:') return; // 로컬 버전은 확인하지 않음
     try {
