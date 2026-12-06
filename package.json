@@ -1,0 +1,11 @@
+{
+  "name": "choir-pitch-game",
+  "private": true,
+  "description": "합창단 청음 연습 (웹페이지 하나, 빌드 없음)",
+  "scripts": {
+    "test": "node tests/run.js"
+  },
+  "devDependencies": {
+    "playwright": "1.49.1"
+  }
+}
