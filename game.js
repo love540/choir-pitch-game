@@ -111,6 +111,9 @@
   // ---------- 진행 상황 저장 (브라우저에만 저장) ----------
   const STORE_KEY = 'choir-pitch-game:v1';
   const freshGames = () => Object.fromEntries(GAMES.map((g) => [g.id, { unlocked: 1, best: {} }]));
+  // 실력 네 가지: 최근 맞힘 비율(0~100). 처음엔 기록 없음(null)
+  const AREAS = { pitch: '음정', chord: '화음', rhythm: '박자', sing: '첫 음' };
+  const freshSkills = () => Object.fromEntries(Object.keys(AREAS).map((a) => [a, { s: null, n: 0 }]));
   function loadProgress() {
     try {
       const d = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
@@ -120,9 +123,12 @@
       } else if (d.unlocked) {
         games.pitch = { unlocked: d.unlocked, best: d.best || {} }; // 예전 기록(기준음 청음만 있던 때) 옮기기
       }
-      return { games, sfx: d.sfx !== false, latency: typeof d.latency === 'number' ? d.latency : null };
+      const skills = freshSkills();
+      if (d.skills) for (const a of Object.keys(skills)) if (d.skills[a]) skills[a] = { s: typeof d.skills[a].s === 'number' ? d.skills[a].s : null, n: d.skills[a].n || 0 };
+      const sessions = Array.isArray(d.sessions) ? d.sessions.filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)) : [];
+      return { games, sfx: d.sfx !== false, latency: typeof d.latency === 'number' ? d.latency : null, skills, sessions };
     } catch (e) {
-      return { games: freshGames(), sfx: true, latency: null };
+      return { games: freshGames(), sfx: true, latency: null, skills: freshSkills(), sessions: [] };
     }
   }
   function saveProgress() {
@@ -621,6 +627,7 @@
     const ok = Math.abs(c) <= stage.tol;
     graded = true;
     if (ok) score++;
+    recordResult(ok);
     sfx(ok);
     $('#progress').textContent = `${qIndex} / ${ROUND_LEN} · 맞힘 ${score}`;
     const sungMidi = Math.round(69 + 12 * Math.log2(f / 440));
@@ -643,7 +650,8 @@
     $('#btn-sing').hidden = true;
     $('#btn-replay').hidden = false;
     $('#btn-next').hidden = false;
-    $('#btn-next').textContent = qIndex >= ROUND_LEN ? '결과 보기' : '다음 문제';
+    $('#btn-next').textContent = nextLabel();
+    showResult();
     $('#btn-next').focus();
   }
 
@@ -825,7 +833,7 @@
     const spb = 60 / q.bpm, s16 = spb / 4, len = q.total16 * s16, beats = q.total16 / 4;
     const t0 = ctx.currentTime + 0.15;
     const listen = t0 + 4 * spb, play = listen + len, end = play + len;
-    if (graded) { q.practice = true; graded = false; $('#feedback').textContent = ''; updateReplayButton(); } // 채점 후 다시: 연습(점수는 첫 시도만)
+    if (graded) { q.practice = true; graded = false; $('#feedback').textContent = ''; hideResult(); updateReplayButton(); } // 채점 후 다시: 연습(점수는 첫 시도만)
     q.time = { t0, listen, play, end, spb, s16, len };
     for (let i = 0; i < 4; i++) click(t0 + i * spb, i === 0, 0.35);         // 예비박
     for (let b = 0; b < beats; b++) click(listen + b * spb, b % 4 === 0, 0.1); // 듣기: 메트로놈 작게
@@ -878,6 +886,7 @@
 
     graded = true;
     if (ok && !q.practice) score++;
+    if (!q.practice) recordResult(ok);
     sfx(ok);
     updateReplayButton();
     $('#progress').textContent = `${qIndex} / ${ROUND_LEN} · 맞힘 ${score}`;
@@ -892,8 +901,9 @@
     else fb.textContent = pre + [missed ? `놓친 박 ${missed}개` : '', extras.length ? `남는 탭 ${extras.length}개` : ''].filter(Boolean).join(', ') + tend;
     padState('done');
     $('#btn-next').hidden = false;
-    $('#btn-next').textContent = qIndex >= ROUND_LEN ? '결과 보기' : '다음 문제';
-    $('#key-hint').textContent = '위 그림: 정답 리듬(음표)과 바로 아래 내가 친 위치. "처음부터 다시"로 리듬을 다시 들을 수 있어요.';
+    $('#btn-next').textContent = nextLabel();
+    $('#key-hint').textContent = '위 그림: 정답 리듬(음표)과 바로 아래 내가 친 위치. "다시 해 보기"로 같은 리듬을 다시 쳐 볼 수 있어요.';
+    showResult();
     $('#btn-next').focus();
   }
 
@@ -1174,15 +1184,18 @@
     cp.addEventListener('pointerdown', (e) => { e.preventDefault(); onCalibTap(); });
     $('#calib-start').addEventListener('click', startCalib);
     $('#pad-calib').addEventListener('click', () => { stopRhythm(); openCalib(); });
-    $('#calib-back').addEventListener('click', () => { stopRhythm(); calib = null; renderMenu(); show('#screen-menu'); });
+    $('#calib-back').addEventListener('click', () => { stopRhythm(); calib = null; goTab('practice'); });
   }
 
   // ---------- 화면 ----------
   const $ = (s) => document.querySelector(s);
 
-  // 단계 목록을 떠날 때 보던 위치를 기억했다가, 돌아오면 그 자리로
-  let currentScreen = '#screen-menu';
-  let menuScrollY = 0;
+  // 아래 메뉴 화면(오늘·연습 길·자유 연습)을 떠날 때 보던 위치를 기억했다가, 돌아오면 그 자리로
+  const TAB_SCREENS = { today: '#screen-today', path: '#screen-path', practice: '#screen-menu' };
+  const SCREENS = ['#screen-today', '#screen-path', '#screen-menu', '#screen-game', '#screen-summary', '#screen-calib', '#screen-done'];
+  let currentScreen = '#screen-today';
+  const scrollMem = {};
+  let returnTo = 'practice'; // 문제 화면에서 '←'를 누르면 돌아갈 곳
   // 단계에 처음 들어오면 바로 소리 내지 않고 '시작하기'를 기다림. 누르면 '다시 듣기'(박자는 '처음부터 다시')로 바뀜
   let roundStarted = false;
   function updateReplayButton() {
@@ -1194,12 +1207,24 @@
   }
 
   function show(id) {
-    if (currentScreen === '#screen-menu' && id !== '#screen-menu') menuScrollY = window.scrollY;
-    for (const s of ['#screen-menu', '#screen-game', '#screen-summary', '#screen-calib']) $(s).hidden = s !== id;
+    const tabIds = Object.values(TAB_SCREENS);
+    if (tabIds.includes(currentScreen) && currentScreen !== id) scrollMem[currentScreen] = window.scrollY;
+    for (const sc of SCREENS) $(sc).hidden = sc !== id;
+    $('#tabs').hidden = !tabIds.includes(id);
     currentScreen = id;
     if (viz) viz.resize();
-    window.scrollTo(0, id === '#screen-menu' ? menuScrollY : 0);
+    window.scrollTo(0, tabIds.includes(id) ? scrollMem[id] || 0 : 0);
   }
+
+  function goTab(name) {
+    if (name === 'today') renderToday();
+    else if (name === 'path') renderPath();
+    else renderMenu();
+    document.querySelectorAll('#tabs button').forEach((b) => b.toggleAttribute('aria-current', b.dataset.tab === name));
+    show(TAB_SCREENS[name]);
+    if (name === 'path') drawPathTrail();
+  }
+  const backLabel = () => (returnTo === 'path' ? '← 연습 길' : returnTo === 'today' ? '← 오늘' : '← 자유 연습');
 
   const LOCK_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-label="잠김"><path fill="currentColor" d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2z"/></svg>';
   function renderMenu() {
@@ -1230,13 +1255,13 @@
         const best = pg.best[s.id];
         const li = document.createElement('li');
         const b = document.createElement('button');
-        b.className = 'stage-btn' + (locked ? ' locked' : '');
+        b.className = 'stage-btn' + (locked ? ' locked' : '') + (best >= PASS ? ' passed' : '');
         b.disabled = locked;
         b.innerHTML =
           `<span class="stage-num">${locked ? LOCK_SVG : s.id}</span>` +
           `<span class="stage-text"><span class="stage-title">${s.title}${s.kind === 'sing' && s.chordSing ? '<span class="tag">부르기</span>' : ''}</span>` +
           `<span class="stage-meta">${s.desc}${best != null ? ` · 최고 ${best}/${ROUND_LEN}` : ''}</span></span>`;
-        b.addEventListener('click', () => startStage(g, s));
+        b.addEventListener('click', () => startStage(g, s, 'practice'));
         li.appendChild(b);
         ul.appendChild(li);
       });
@@ -1245,29 +1270,39 @@
     });
   }
 
-  function startStage(g, s) {
+  function startStage(g, s, from) {
     ensureAudio(); // 사용자 터치 안에서 오디오를 깨워야 아이폰에서 소리가 난다
-    game = g;
-    stage = s;
+    if (from) returnTo = from;
+    endSession();
     qIndex = 0;
     score = 0;
     roundStarted = s.kind === 'sing'; // 첫 음 잡기는 자체 시작 버튼이 있음
+    enterStage(g, s);
+    $('#btn-menu').textContent = backLabel();
+    $('#sum-menu').textContent = backLabel();
+    show('#screen-game');
+    nextQuestion();
+  }
+
+  // 문제 화면을 이 단계에 맞게 준비 (건반·보기·박자 버튼·부르기 상자)
+  function enterStage(g, s) {
+    game = g;
+    stage = s;
     lastKey = '';
-    $('#game-name').textContent = game.title;
-    $('#stage-title').textContent = `${s.id}단계 · ${s.title}`;
+    $('#game-name').textContent = session ? `${g.title} · ${s.title}` : g.title;
+    $('#stage-title').textContent = session ? promptFor(s) : `${s.id}단계 · ${s.title}`;
     const isQuality = s.kind === 'quality', isRhythm = s.kind === 'rhythm', isSing = s.kind === 'sing';
     $('#keyboard').hidden = isQuality || isRhythm || isSing;
     $('#slots').hidden = isQuality || isRhythm || isSing;
     $('#choices').hidden = !isQuality;
     $('#tap-pad').hidden = !isRhythm;
-    $('#pad-calib').hidden = !(isRhythm && progress.latency == null);
+    $('#pad-calib').hidden = !(isRhythm && progress.latency == null) || !!session;
     $('#sing-box').hidden = !isSing;
     $('#btn-ref').hidden = s.ref === false;
     $('#btn-ref').textContent = s.chordSing ? '화음 듣기' : isSing ? '기준음 듣기' : '기준음 도';
     updateReplayButton();
     buildKeyboard();
-    show('#screen-game');
-    nextQuestion();
+    if (viz) viz.resize();
   }
 
   function questionHint() {
@@ -1283,11 +1318,17 @@
 
   function nextQuestion() {
     if (qIndex >= ROUND_LEN) return finishRound();
+    qIndex++;
+    $('#progress').textContent = `${qIndex} / ${ROUND_LEN} · 맞힘 ${score}`;
+    prepareQuestion();
+  }
+
+  // 새 문제를 만들고 화면을 처음 상태로
+  function prepareQuestion() {
     q = makeQuestion();
     answer = [];
     graded = false;
-    qIndex++;
-    $('#progress').textContent = `${qIndex} / ${ROUND_LEN} · 맞힘 ${score}`;
+    hideResult();
     $('#feedback').textContent = '';
     $('#feedback').className = 'feedback';
     $('#btn-next').hidden = true;
@@ -1395,6 +1436,7 @@
     graded = true;
     const ok = q.kind === 'quality' ? answer[0] === q.quality : q.notes.every((m, i) => answer[i] === m);
     if (ok) score++;
+    recordResult(ok);
     sfx(ok);
     $('#progress').textContent = `${qIndex} / ${ROUND_LEN} · 맞힘 ${score}`;
     const fb = $('#feedback');
@@ -1411,12 +1453,341 @@
     $('#btn-check').hidden = true;
     $('#btn-undo').hidden = true;
     $('#btn-next').hidden = false;
-    $('#btn-next').textContent = qIndex >= ROUND_LEN ? '결과 보기' : '다음 문제';
+    $('#btn-next').textContent = nextLabel();
     $('#key-hint').textContent = q.kind === 'quality'
       ? '보기를 누르면 같은 바닥음으로 그 화음을 들려줘요. 비교해 보세요.'
       : '이제 건반을 눌러 소리를 비교해 볼 수 있어요.';
     renderAnswer();
+    showResult();
     $('#btn-next').focus();
+  }
+
+  // ---------- 실력 기록 ----------
+  let session = null; // 5분 연습 중이면 { items, i, results, start, before }
+  const areaOf = (g, s) => (s.kind === 'sing' ? 'sing' : g.id === 'chord' ? 'chord' : g.id === 'rhythm' ? 'rhythm' : 'pitch');
+  function recordResult(ok) {
+    const a = areaOf(game, stage);
+    const sk = progress.skills[a];
+    sk.n += 1;
+    const v = ok ? 100 : 0;
+    // 처음 10문제는 평균, 그 뒤로는 최근 10문제 쪽에 무게를 둔 평균
+    sk.s = sk.s == null ? v : sk.s + (v - sk.s) / Math.min(sk.n, 10);
+    if (session) { session.results.push({ area: a, ok }); renderSessionBar(); }
+    saveProgress();
+  }
+
+  // ---------- 결과 알림: 확인 버튼 자리에 올라옴 ----------
+  const ICON_OK = '<svg viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9"/></svg>';
+  const ICON_HINT = '<svg viewBox="0 0 20 20"><path d="M10 5v6M10 14.5v.5"/></svg>';
+  function showResult() {
+    const fb = $('#feedback');
+    const level = fb.classList.contains('good') ? 'good' : fb.classList.contains('warn') ? 'warn' : 'bad';
+    $('#result-title').textContent = level === 'good' ? '정답이에요' : level === 'warn' ? '아깝네요' : '다시 들어 볼까요';
+    $('#result-icon').innerHTML = level === 'good' ? ICON_OK : ICON_HINT;
+    fb.textContent = fb.textContent.replace(/^(연습 · )?정답이에요!\s*/, '$1').replace(/^아깝네요\.\s*/, '');
+    $('#result').hidden = false;
+    const bar = $('#action-bar');
+    bar.classList.remove('good', 'warn', 'bad');
+    bar.classList.add(level);
+    // 결과 알림이 답한 곳(건반·보기·박자 버튼)을 가리지 않게 화면을 올림
+    requestAnimationFrame(() => {
+      const h = bar.offsetHeight;
+      $('#screen-game').style.paddingBottom = `${h + 28}px`;
+      const answerEl = ['#keyboard', '#choices', '#tap-pad', '#sing-box'].map((sel) => $(sel)).find((el) => !el.hidden);
+      if (!answerEl) return;
+      const over = answerEl.getBoundingClientRect().bottom - (window.innerHeight - h - 12);
+      if (over > 0) window.scrollBy({ top: over, behavior: 'smooth' });
+    });
+  }
+  function hideResult() {
+    $('#result').hidden = true;
+    $('#screen-game').style.paddingBottom = '';
+    $('#action-bar').classList.remove('good', 'warn', 'bad');
+  }
+  const nextLabel = () => (session
+    ? (session.i + 1 >= session.items.length ? '결과 보기' : '다음 문제')
+    : (qIndex >= ROUND_LEN ? '결과 보기' : '다음 문제'));
+
+  // 5분 연습에서는 단계 이름 대신 할 일을 한 줄로
+  function promptFor(s) {
+    if (s.kind === 'quality') return '어떤 화음으로 들리나요?';
+    if (s.kind === 'voice') return `화음에서 ${VOICES[s.voice].label}을 고르세요`;
+    if (s.kind === 'rhythm') return '들은 리듬을 똑같이 쳐 보세요';
+    return s.count > 1 ? `들은 ${s.count}개 음을 순서대로 고르세요` : '기준음 다음에 들린 음을 고르세요';
+  }
+
+  // ---------- 주간 목표 (주 4회, 월~일) ----------
+  const WEEK_GOAL = 4;
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const fromKey = (k) => { const [y, m, dd] = k.split('-').map(Number); return new Date(y, m - 1, dd); };
+  const weekStart = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+  function weekInfo() {
+    const ws = weekStart(new Date());
+    const days = new Set();
+    let count = 0;
+    progress.sessions.forEach((k) => { const d = fromKey(k); if (d >= ws) { count++; days.add((d.getDay() + 6) % 7); } });
+    let streak = 0; // 지난주부터 거꾸로, 목표를 채운 주가 몇 주 이어졌나
+    for (let w = 1; w < 104; w++) {
+      const s = new Date(ws); s.setDate(s.getDate() - 7 * w);
+      const e = new Date(s); e.setDate(e.getDate() + 7);
+      const c = progress.sessions.filter((k) => { const d = fromKey(k); return d >= s && d < e; }).length;
+      if (c >= WEEK_GOAL) streak++; else break;
+    }
+    return { count, days, streak, met: count >= WEEK_GOAL };
+  }
+  function weekSub(w) {
+    if (w.met) return `이번 주 목표 달성! ${w.streak + 1}주 연속`;
+    return `${WEEK_GOAL - w.count}번 더 하면 이번 주 목표 달성` + (w.streak ? ` · 지금 ${w.streak}주 연속` : '');
+  }
+  const DAY_NAMES = ['월', '화', '수', '목', '금', '토', '일'];
+  function weekDots(w, withNames) {
+    const todayIdx = (new Date().getDay() + 6) % 7;
+    return DAY_NAMES.map((n, i) => {
+      const cls = [w.days.has(i) ? 'on' : '', i === todayIdx ? 'today' : ''].join(' ').trim();
+      return withNames ? `<span class="${cls}"><i></i>${n}</span>` : `<i class="${w.days.has(i) ? 'on' : ''}"></i>`;
+    }).join('');
+  }
+  // 받침에 따라 이/가
+  const iGa = (w) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '이' : '가'; };
+
+  // ---------- 5분 연습: 약한 실력이 더 나오게 10문제 ----------
+  // 부르기(마이크)는 연습 도중 허용 창이 뜨지 않게 빼고, 자유 연습·연습 길에서 함
+  const SESSION_LEN = 10;
+  const SESSION_AREAS = [
+    { area: 'pitch', game: 'pitch', ok: () => true },
+    { area: 'chord', game: 'chord', ok: (s) => s.kind !== 'sing' },
+    { area: 'rhythm', game: 'rhythm', ok: () => true, max: 2 }, // 박자 문제는 길어서 2개까지
+  ];
+  function planSession() {
+    const weight = SESSION_AREAS.map((a) => { const sk = progress.skills[a.area].s; return 1 + (100 - (sk == null ? 60 : sk)) / 50; });
+    const counts = SESSION_AREAS.map(() => 2);
+    for (let left = SESSION_LEN - counts.length * 2; left > 0; left--) {
+      let best = -1;
+      SESSION_AREAS.forEach((a, i) => {
+        if (a.max && counts[i] >= a.max) return;
+        if (best < 0 || weight[i] / counts[i] > weight[best] / counts[best]) best = i;
+      });
+      counts[best]++;
+    }
+    const pool = [];
+    SESSION_AREAS.forEach((a, i) => {
+      const g = GAMES.find((x) => x.id === a.game);
+      const open = g.stages.filter((s) => s.id <= progress.games[g.id].unlocked && a.ok(s));
+      for (let k = 0; k < counts[i]; k++) {
+        // 대부분 지금 단계, 가끔 지난 단계 복습
+        const s = open.length > 1 && Math.random() < 0.3 ? open[Math.floor(Math.random() * (open.length - 1))] : open[open.length - 1];
+        pool.push({ g, s, area: a.area });
+      }
+    });
+    // 같은 종류가 연달아 나오지 않게 섞기
+    const items = [];
+    while (pool.length) {
+      const prev = items.length ? items[items.length - 1].area : null;
+      const left = {};
+      pool.forEach((p) => { left[p.area] = (left[p.area] || 0) + 1; });
+      const choices = pool.filter((p) => p.area !== prev);
+      const from = choices.length ? choices : pool;
+      const most = Math.max(...from.map((p) => left[p.area]));
+      const cands = from.filter((p) => left[p.area] === most);
+      const it = cands[Math.floor(Math.random() * cands.length)];
+      items.push(it);
+      pool.splice(pool.indexOf(it), 1);
+    }
+    const weakest = SESSION_AREAS.map((a) => a.area).filter((a) => progress.skills[a].s != null)
+      .sort((x, y) => progress.skills[x].s - progress.skills[y].s)[0];
+    return { items, counts: Object.fromEntries(SESSION_AREAS.map((a, i) => [a.area, counts[i]])), weakest };
+  }
+
+  let todayPlan = null;
+  function startSession(fresh) {
+    ensureAudio();
+    const plan = !fresh && todayPlan ? todayPlan : planSession();
+    todayPlan = null;
+    returnTo = 'today';
+    session = { items: plan.items, i: 0, results: [], start: Date.now(), before: JSON.parse(JSON.stringify(progress.skills)) };
+    roundStarted = true; // 시작하기를 눌렀으니 바로 들려줌
+    $('#session-bar').hidden = false;
+    $('#topbar').hidden = true;
+    show('#screen-game');
+    sessionStep();
+  }
+  function sessionStep() {
+    const it = session.items[session.i];
+    enterStage(it.g, it.s);
+    renderSessionBar();
+    window.scrollTo(0, 0);
+    prepareQuestion();
+  }
+  function renderSessionBar() {
+    if (!session) return;
+    const n = session.items.length;
+    $('#steps').innerHTML = Array.from({ length: n }, (_, i) => {
+      const r = session.results[i];
+      return `<i class="${r ? (r.ok ? 'ok' : 'miss') : i === session.i ? 'cur' : ''}"></i>`;
+    }).join('');
+    $('#session-count').textContent = `${Math.min(session.i + 1, n)} / ${n}`;
+  }
+  function endSession() {
+    if (!session) return;
+    stopRhythm();
+    stopMic();
+    session = null;
+    $('#session-bar').hidden = true;
+    $('#topbar').hidden = false;
+  }
+
+  function finishSession() {
+    const s = session;
+    const n = s.results.length;
+    const correct = s.results.filter((r) => r.ok).length;
+    let run = 0, best = 0;
+    s.results.forEach((r) => { run = r.ok ? run + 1 : 0; best = Math.max(best, run); });
+    const secs = Math.round((Date.now() - s.start) / 1000);
+    endSession();
+    progress.sessions.push(dayKey(new Date()));
+    progress.sessions = progress.sessions.slice(-400);
+    saveProgress();
+
+    $('#done-sub').textContent = `5분 연습 · 문제 ${n}개`;
+    $('#done-of').textContent = `/ ${n} 정답`;
+    $('#done-time').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    $('#done-acc').textContent = `${n ? Math.round((correct / n) * 100) : 0}%`;
+    $('#done-best').textContent = String(best);
+    const w = weekInfo();
+    $('#done-goal').textContent = `이번 주 ${Math.min(w.count, WEEK_GOAL)} / ${WEEK_GOAL}회${w.met ? ' 달성' : ''}`;
+    $('#done-goal-sub').textContent = w.met ? `${w.streak + 1}주 연속 목표 달성` : `${WEEK_GOAL - w.count}번 더 하면 이번 주 목표 달성`;
+    $('#done-dots').innerHTML = weekDots(w, false);
+    const areas = [...new Set(s.results.map((r) => r.area))];
+    $('#done-ups').innerHTML = '<p>오늘 바뀐 실력</p>' + areas.map((a) => {
+      const was = s.before[a].s == null ? null : Math.round(s.before[a].s);
+      const now = Math.round(progress.skills[a].s);
+      const down = was != null && now < was;
+      const lo = was == null ? 0 : Math.min(was, now), hi = Math.max(was || 0, now);
+      return `<div class="up"><span>${AREAS[a]}</span><div class="tr">` +
+        (down ? `<i class="loss" style="width:${hi}%"></i><i class="was" style="width:${lo}%"></i>`
+          : `<i class="gain" data-w="${hi}" style="width:${lo}%"></i><i class="was" style="width:${lo}%"></i>`) +
+        `</div><em>${was == null ? '첫 기록' : was} → <b class="${down ? 'down' : ''}">${now}</b></em></div>`;
+    }).join('');
+    show('#screen-done');
+
+    // 점수 고리와 오른 실력이 차오름
+    const arc = $('#done-arc');
+    arc.style.strokeDashoffset = '314.16';
+    const scoreEl = $('#done-score');
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      arc.style.strokeDashoffset = String(314.16 * (1 - (n ? correct / n : 0)));
+      document.querySelectorAll('#done-ups .gain').forEach((g) => { g.style.width = g.dataset.w + '%'; });
+    }));
+    if (reduce || !correct) { scoreEl.textContent = String(correct); return; }
+    let k = 0;
+    scoreEl.textContent = '0';
+    const timer = setInterval(() => { k += 1; scoreEl.textContent = String(k); if (k >= correct) clearInterval(timer); }, 110);
+  }
+
+  // ---------- 연습 길: 게임을 섞어 단원으로 이은 길 ----------
+  const PATH = [
+    { title: '음정 기초', nodes: [['pitch', 1], ['pitch', 2]] },
+    { title: '화음 듣기', nodes: [['chord', 1], ['chord', 2], ['chord', 4]] },
+    { title: '박자 기초', nodes: [['rhythm', 1], ['rhythm', 2], ['rhythm', 3]] },
+    { title: '음정 넓히기', nodes: [['pitch', 3], ['pitch', 4]] },
+    { title: '화음 깊이', nodes: [['chord', 3], ['chord', 5], ['chord', 6]] },
+    { title: '박자 심화', nodes: [['rhythm', 4], ['rhythm', 5], ['rhythm', 6]] },
+    { title: '첫 음 부르기', nodes: [['firstnote', 1], ['firstnote', 2], ['firstnote', 3], ['chord', 7]] },
+    { title: '정확하게', nodes: [['pitch', 5], ['pitch', 6], ['firstnote', 4], ['firstnote', 5], ['firstnote', 6], ['chord', 8], ['chord', 9]] },
+  ];
+  function pathState() {
+    let nowFound = false;
+    return PATH.map((u, ui) => {
+      const nodes = u.nodes.map(([gid, sid]) => {
+        const g = GAMES.find((x) => x.id === gid);
+        const s = g.stages.find((x) => x.id === sid);
+        const pg = progress.games[gid];
+        const passed = (pg.best[sid] || 0) >= PASS;
+        const open = sid <= pg.unlocked;
+        let st = passed ? 'done' : open ? 'open' : 'locked';
+        if (!passed && open && !nowFound) { st = 'now'; nowFound = true; }
+        return { g, s, st };
+      });
+      return { ...u, ui, nodes, passed: nodes.filter((n) => n.st === 'done').length };
+    });
+  }
+  const shortTitle = (n) => (n.g.id === 'pitch' ? `음정 ${n.s.title}` : n.g.id === 'rhythm' ? `박자 ${n.s.title}` : n.g.id === 'firstnote' ? `첫 음 ${n.s.title}` : n.s.title);
+  const nodeLabel = (i) => String(i + 1);
+
+  function renderPath() {
+    const units = pathState();
+    const OFF = [18, 52, 30, 8, 42, 60, 24, 48];
+    let k = 0;
+    $('#path-full').innerHTML = '<svg id="path-trail" aria-hidden="true"></svg>' + units.map((u) => {
+      const head = `<p class="unit"><span><b>${u.ui + 1}. ${u.title}</b> · ${u.passed === u.nodes.length ? '다 끝냄' : `${u.passed} / ${u.nodes.length}`}</span></p>`;
+      return head + u.nodes.map((n, i) => {
+        const off = OFF[k++ % OFF.length];
+        const label = n.st === 'now' ? `<b>지금 여기</b>${shortTitle(n)}` : shortTitle(n);
+        return `<div class="stop ${n.st === 'open' ? '' : n.st}" style="margin-left:${off}%"><button class="dot" type="button" data-g="${n.g.id}" data-s="${n.s.id}" ${n.st === 'locked' ? 'disabled aria-label="잠김"' : ''}>${n.st === 'locked' ? LOCK_SVG : nodeLabel(i)}</button><small>${label}</small></div>`;
+      }).join('');
+    }).join('');
+    $('#path-full').querySelectorAll('.dot:not(:disabled)').forEach((b) => b.addEventListener('click', () => {
+      const g = GAMES.find((x) => x.id === b.dataset.g);
+      startStage(g, g.stages.find((x) => x.id === Number(b.dataset.s)), 'path');
+    }));
+  }
+  function drawPathTrail() {
+    const box = $('#path-full');
+    const svg = $('#path-trail');
+    if (!svg || box.offsetParent === null) return;
+    const r0 = box.getBoundingClientRect();
+    const pts = [...box.querySelectorAll('.stop')].map((el) => {
+      const r = el.querySelector('.dot').getBoundingClientRect();
+      return [r.left - r0.left + r.width / 2, r.top - r0.top + r.height / 2, el.className];
+    });
+    svg.setAttribute('viewBox', `0 0 ${r0.width} ${r0.height}`);
+    let d = '';
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1, cls] = pts[i];
+      const my = (y0 + y1) / 2;
+      const walked = cls.includes('done') || cls.includes('now');
+      d += `<path d="M${x0} ${y0} C${x0} ${my} ${x1} ${my} ${x1} ${y1}" fill="none" stroke="${walked ? '#2ec4b6' : '#ddd3bf'}" stroke-width="5" stroke-dasharray="${walked ? '0' : '2 10'}" stroke-linecap="round"/>`;
+    }
+    svg.innerHTML = d;
+  }
+
+  // ---------- 오늘 ----------
+  function renderToday() {
+    const d = new Date();
+    const wd = ['일', '월', '화', '수', '목', '금', '토'];
+    $('#today-date').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 ${wd[d.getDay()]}요일`;
+    const w = weekInfo();
+    $('#week-count').textContent = `이번 주 ${Math.min(w.count, WEEK_GOAL)} / ${WEEK_GOAL}회`;
+    $('#week-sub').textContent = weekSub(w);
+    $('#week-days').innerHTML = weekDots(w, true);
+
+    todayPlan = planSession();
+    const wk = todayPlan.weakest;
+    $('#hero-sub').textContent = wk ? `문제 ${SESSION_LEN}개. 요즘 약한 ${AREAS[wk]}${iGa(AREAS[wk])} 조금 더 나와요.` : `문제 ${SESSION_LEN}개. 음정, 화음, 박자가 골고루 나와요.`;
+    $('#hero-mix').innerHTML = Object.entries(todayPlan.counts).map(([a, c]) => `<li>${AREAS[a]} ${c}</li>`).join('');
+    const hs = [18, 34, 52, 40, 62, 46, 28, 54, 38, 22, 44, 30];
+    $('#hero-wave').innerHTML = hs.map((h, i) => `<rect x="${i * 12.5}" y="${(70 - h) / 2}" width="7" height="${h}" rx="3.5" fill="#fff" fill-opacity="${0.22 + (i % 3) * 0.08}"/>`).join('');
+
+    // 연습 길 미리보기: 지금 단원의 정거장
+    const units = pathState();
+    const cur = units.find((u) => u.nodes.some((n) => n.st === 'now')) || units[units.length - 1];
+    $('#today-unit').textContent = `${cur.ui + 1}. ${cur.title} · ${cur.passed} / ${cur.nodes.length}`;
+    $('#today-trail').innerHTML = cur.nodes.slice(0, 4).map((n, i) =>
+      `<div class="stop ${n.st === 'open' ? '' : n.st}"><button class="dot" type="button" data-g="${n.g.id}" data-s="${n.s.id}" ${n.st === 'locked' ? 'disabled aria-label="잠김"' : ''}>${n.st === 'locked' ? LOCK_SVG : nodeLabel(i)}</button>${n.s.title}</div>`).join('');
+    $('#today-trail').style.gridTemplateColumns = `repeat(${Math.min(4, cur.nodes.length)}, minmax(0, 1fr))`;
+    $('#today-trail').querySelectorAll('.dot:not(:disabled)').forEach((b) => b.addEventListener('click', () => {
+      const g = GAMES.find((x) => x.id === b.dataset.g);
+      startStage(g, g.stages.find((x) => x.id === Number(b.dataset.s)), 'today');
+    }));
+
+    // 내 실력
+    const anyData = Object.values(progress.skills).some((k) => k.s != null);
+    $('#today-skills').innerHTML = Object.entries(AREAS).map(([a, label]) => {
+      const v = progress.skills[a].s;
+      const r = v == null ? null : Math.round(v);
+      return `<div class="skill ${r != null && r < 50 ? 'low' : ''}"><span>${label}</span><div class="meter"><i style="width:${r || 0}%"></i></div><em>${r == null ? '–' : r}</em></div>`;
+    }).join('') + (anyData ? '' : '<p class="empty-note">연습하면 실력이 기록돼요. 첫 음은 연습 길이나 자유 연습의 부르기 단계에서 쌓여요.</p>');
   }
 
   function finishRound() {
@@ -1441,7 +1812,6 @@
     const next = game.stages[stage.id];
     $('#sum-next').hidden = !(next && next.id <= pg.unlocked);
     show('#screen-summary');
-    renderMenu();
   }
 
   // ---------- 건반 ----------
@@ -1670,7 +2040,7 @@
   // ---------- 새 버전 자동 반영 ----------
   // 주소는 항상 https://love540.github.io/choir-pitch-game 하나. 배포할 때 APP_VERSION, version.json,
   // html의 ?v= 숫자를 함께 올리면, 열려 있던 페이지도 다음에 열거나 돌아올 때 스스로 새 버전으로 바뀐다.
-  const APP_VERSION = 18;
+  const APP_VERSION = 19;
   async function checkForUpdate() {
     if (location.protocol === 'file:') return; // 로컬 버전은 확인하지 않음
     try {
@@ -1693,7 +2063,6 @@
     cleanUrl();
     checkForUpdate();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
-    renderMenu();
     $('#btn-ref').addEventListener('click', playRef);
     $('#btn-replay').addEventListener('click', () => {
       if (!roundStarted) { roundStarted = true; updateReplayButton(); }
@@ -1701,8 +2070,23 @@
     });
     $('#btn-undo').addEventListener('click', undo);
     $('#btn-check').addEventListener('click', check);
-    $('#btn-next').addEventListener('click', () => { ensureAudio(); nextQuestion(); });
-    $('#btn-menu').addEventListener('click', () => { stopRhythm(); stopMic(); renderMenu(); show('#screen-menu'); });
+    $('#btn-next').addEventListener('click', () => {
+      ensureAudio();
+      if (!session) return nextQuestion();
+      session.i++;
+      if (session.i >= session.items.length) finishSession(); else sessionStep();
+    });
+    $('#btn-menu').addEventListener('click', () => { stopRhythm(); stopMic(); goTab(returnTo); });
+    $('#btn-quit').addEventListener('click', () => {
+      if (!confirm('5분 연습을 그만할까요? 이번 연습은 주간 기록에 들어가지 않아요.')) return;
+      endSession();
+      goTab('today');
+    });
+    $('#btn-session').addEventListener('click', () => startSession());
+    $('#done-ok').addEventListener('click', () => goTab('today'));
+    $('#done-again').addEventListener('click', () => startSession(true));
+    document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => goTab(b.dataset.tab)));
+    document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => goTab(b.dataset.goto)));
     $('#btn-sing').addEventListener('click', beginSing);
     renderSfxButton();
     $('#btn-sfx').addEventListener('click', () => {
@@ -1713,10 +2097,10 @@
     });
     $('#sum-retry').addEventListener('click', () => startStage(game, stage));
     $('#sum-next').addEventListener('click', () => startStage(game, game.stages[stage.id]));
-    $('#sum-menu').addEventListener('click', () => { stopMic(); show('#screen-menu'); });
+    $('#sum-menu').addEventListener('click', () => { stopMic(); goTab(returnTo); });
     $('#btn-reset').addEventListener('click', () => {
-      if (!confirm('모든 게임의 단계 진행 기록을 지울까요?')) return;
-      progress = { games: freshGames(), sfx: progress.sfx, latency: progress.latency };
+      if (!confirm('모든 진행 기록(단계, 실력, 주간 기록)을 지울까요?')) return;
+      progress = { games: freshGames(), sfx: progress.sfx, latency: progress.latency, skills: freshSkills(), sessions: [] };
       saveProgress();
       renderMenu();
     });
@@ -1733,6 +2117,7 @@
 
     setupRhythm();
     startViz();
+    goTab('today');
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
