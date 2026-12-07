@@ -8,11 +8,14 @@
   <meta name="theme-color" content="#fff9ec">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
   <!-- 온라인 버전: p5를 CDN에서 불러옵니다. 인터넷 없이 쓰려면 local.html -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js" defer></script>
-  <script src="audio/piano-data.js?v=20" defer></script>
-  <script src="game.js?v=20" defer></script>
+  <script src="audio/piano-data.js?v=21" defer></script>
+  <!-- 악보 조판: VexFlow 4.2.3 (MIT, Bravura 글꼴 포함). 인터넷 없이 되도록 함께 넣음 -->
+  <script src="lib/vexflow-bravura.js?v=21" defer></script>
+  <script src="score.js?v=21" defer></script>
+  <script src="game.js?v=21" defer></script>
 </head>
 <body>
 <main>
@@ -36,8 +39,9 @@
     <div class="trail-mini" id="today-trail"></div>
     <div class="sec"><h2>내 실력</h2></div>
     <section class="card skills" id="today-skills"></section>
+    <div id="today-part"></div>
     <p class="hint">이어폰을 끼면 더 잘 들려요. 아이폰에서 소리가 안 나면 무음 모드를 끄고 볼륨을 올려 주세요.</p>
-    <p class="footnote">피아노 소리: Salamander Grand Piano V3 · Alexander Holm · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></p>
+    <p class="footnote">피아노 소리: Salamander Grand Piano V3 · Alexander Holm · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a><br>악보: VexFlow · Bravura 글꼴</p>
   </section>
 
   <!-- 연습 길 -->
@@ -91,6 +95,7 @@
       <p class="sing-status" id="sing-status" role="status" aria-live="polite"></p>
       <button class="primary sing-btn" id="btn-sing">시작</button>
     </div>
+    <div class="score-box" id="score-box" hidden></div>
     <div class="keyboard" id="keyboard"></div>
     <p class="muted small center" id="key-hint"></p>
 
@@ -105,6 +110,16 @@
         <button class="primary" id="btn-next" hidden>다음 문제</button>
       </div>
     </div>
+  </section>
+
+  <!-- 내 성부 고르기 -->
+  <section id="screen-part" hidden>
+    <div class="topbar">
+      <button class="link" id="part-back">← 오늘</button>
+    </div>
+    <h1 style="margin-top:16px">내 성부 고르기</h1>
+    <p class="muted">고른 성부에 맞춰 악보의 음자리표와 음역, 화음 속에서 진하게 보일 파트가 정해져요. 언제든 바꿀 수 있어요.</p>
+    <div class="part-list" id="part-list"></div>
   </section>
 
   <!-- 이어폰 지연 맞추기 -->
