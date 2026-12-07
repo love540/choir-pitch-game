@@ -167,7 +167,7 @@ async function answer(page, right = true) {
     const { ctx, page, errors } = await openApp(browser);
     await page.click('#tabs button[data-tab="path"]');
     check('연습 길 화면', await page.isVisible('#screen-path'));
-    check('단원 8개', (await page.$$('#path-full .unit')).length === 8);
+    check('단원 10개', (await page.$$('#path-full .unit')).length === 10);
     check('지금 위치 하나', (await page.$$('#path-full .stop.now')).length === 1);
     await page.click('#path-full .stop.now .dot');
     check('정거장 누르면 그 단계 시작', (await page.textContent('#stage-title')).includes('1단계'));
@@ -182,7 +182,7 @@ async function answer(page, right = true) {
   {
     const { ctx, page, errors } = await openApp(browser, { store: { games: { pitch: { unlocked: 6, best: {} }, chord: { unlocked: 9, best: {} }, rhythm: { unlocked: 6, best: {} }, firstnote: { unlocked: 6, best: {} } }, sfx: false, latency: 0 }, fakeMic: true });
     await page.click('#tabs button[data-tab="practice"]');
-    check('자유 연습 화면, 게임 4개', await page.isVisible('#screen-menu') && (await page.$$('.game-block')).length === 4);
+    check('자유 연습 화면, 게임 6개', await page.isVisible('#screen-menu') && (await page.$$('.game-block')).length === 6);
     const start = async (gi, si) => {
       await page.evaluate(([gi, si]) => document.querySelectorAll('.game-block')[gi].querySelectorAll('.stage-btn')[si].click(), [gi, si]);
       await page.waitForTimeout(150);
@@ -270,6 +270,104 @@ async function answer(page, right = true) {
       return (1.05) / (bg + 0.05);
     });
     check('토마토 버튼 위 흰 글자 대비 4.5:1 이상', ratio >= 4.5, ratio.toFixed(2));
+    await ctx.close();
+  }
+
+  // 8. 악보 게임: 성부 고르기, 받아쓰기·리듬·틀린 음, 계명창·내 파트 부르기(가짜 마이크)
+  {
+    const open = { pitch: { unlocked: 6, best: {} }, read: { unlocked: 6, best: {} }, score: { unlocked: 6, best: {} } };
+    const { ctx, page, errors } = await openApp(browser, { store: { games: open, sfx: false, latency: 0 }, fakeMic: true });
+    check('오늘 화면에 "내 성부" 고르기', (await page.textContent('#today-part')).includes('성부를 골라 주세요'));
+    await page.click('#tabs button[data-tab="practice"]');
+    const start = async (title, si) => {
+      await page.evaluate(([title, si]) => {
+        const block = [...document.querySelectorAll('.game-block')].find((x) => x.querySelector('h2').textContent === title);
+        block.querySelectorAll('.stage-btn')[si].click();
+      }, [title, si]);
+      await page.waitForTimeout(200);
+    };
+    const sq = () => page.evaluate(() => { const q = window.ChoirPitch.question(); return { a: q.a, b: q.b, ans: q.ans, wrong: q.wrong, pick: q.pick }; });
+
+    await start('악보로 듣기', 0);
+    check('성부를 안 골랐으면 성부 고르기 화면', await page.isVisible('#screen-part'));
+    await page.click('.part-opt[data-p="T2"]');
+    check('성부 고르면 바로 그 단계 시작', await page.isVisible('#screen-game') && (await page.textContent('#stage-title')).includes('음정 받아쓰기'));
+    check('악보가 보이고 건반은 숨김', await page.isVisible('#score-box svg') && !(await page.isVisible('#keyboard')));
+    // 음정 받아쓰기: ▲▼로 정답 자리에
+    let q = await sq();
+    check('고르기 전에는 확인 버튼 꺼짐', await page.isDisabled('#btn-check'));
+    const steps = q.b - q.a;
+    for (let k = 0; k < Math.abs(steps); k++) await page.click(steps > 0 ? '#sc-up' : '#sc-down');
+    await page.click('#btn-check');
+    check('음정 받아쓰기 정답', (await page.textContent('#result-title')) === '정답이에요', await page.textContent('#feedback'));
+    await page.click('#btn-next');
+    q = await sq();
+    await page.click('#sc-sheet svg', { position: { x: 40, y: 40 } }); // 오선을 눌러 놓기
+    let picked = (await sq()).pick;
+    check('오선을 누르면 음표가 놓임', picked != null, String(picked));
+    if (picked === q.b) await page.click('#sc-down');
+    await page.click('#btn-check');
+    check('다른 자리면 오답과 정답 표시', (await page.textContent('#result-title')) !== '정답이에요' && (await page.textContent('#feedback')).startsWith('정답:'));
+    await page.click('#btn-menu');
+    // 리듬 받아쓰기
+    await start('악보로 듣기', 3);
+    await page.click('#btn-replay');
+    q = await sq();
+    await page.click(`.sc-opt >> nth=${q.ans}`);
+    await page.click('#btn-check');
+    check('리듬 받아쓰기 정답', (await page.textContent('#result-title')) === '정답이에요');
+    await page.click('#btn-menu');
+    // 틀린 음 찾기
+    await start('악보로 듣기', 5);
+    q = await sq();
+    await page.click(`#sc-chips .chip >> nth=${q.wrong}`);
+    await page.click('#btn-check');
+    check('틀린 음 찾기 정답', (await page.textContent('#result-title')) === '정답이에요');
+    check('채점 뒤 비교 듣기 버튼', await page.isVisible('#sc-orig') && await page.isVisible('#sc-heard'));
+    await page.click('#btn-menu');
+    // 부르기: 악보대로 따라 부름(wrong 번째 음만 80센트 높게)
+    const sing = (wrong) => page.evaluate((wrong) => new Promise((done) => {
+      const q = window.ChoirPitch.question();
+      const tick = () => {
+        if (!window.__sing || q.songAt == null) return setTimeout(tick, 15);
+        const t = window.__ctx.currentTime - q.songAt - q.lat;
+        const i = q.notes.findIndex((n) => t >= n.t0 + 0.04 && t < n.t1 - 0.03);
+        if (i >= 0) window.__sing(440 * Math.pow(2, (q.notes[i].m + (i === wrong ? 0.8 : 0) - 69) / 12), 0.3); else window.__sing(200, 0);
+        if (!document.getElementById('result').hidden || t > q.total + 1) { window.__sing(200, 0); return done(); }
+        setTimeout(tick, 10);
+      };
+      tick();
+    }), wrong);
+    const waitResult = () => page.waitForFunction(() => !document.getElementById('result').hidden, null, { timeout: 25000 });
+    await start('악보 보고 부르기', 1);
+    check('부르기: 악보 보기·노래방 보기 전환', (await page.$$('.sc-views .chip')).length === 2);
+    await page.click('#sc-go');
+    await sing(-1);
+    await waitResult();
+    check('계명창 악보대로 부르면 통과', (await page.textContent('#result-title')) === '통과!', await page.textContent('#feedback'));
+    check('음정 정확률 표시', (await page.textContent('#sc-acc')).endsWith('%'), await page.textContent('#sc-acc'));
+    check('목소리 선이 악보 위에 그려짐', (await page.$$('#sc-sheet svg g.live path')).length >= 5);
+    await page.click('.sc-views .chip >> nth=1');
+    check('노래방 보기로 바꾸면 음정 막대', (await page.$$('#sc-sheet svg rect[rx]')).length >= 7);
+    await page.click('.sc-views .chip >> nth=0');
+    await page.click('#btn-menu');
+    await start('악보 보고 부르기', 5);
+    await page.click('#sc-go');
+    await sing(2);
+    await waitResult();
+    check('도전 단계: 한 음 틀리면 탈락', (await page.textContent('#feedback')).startsWith('탈락') && (await page.textContent('#result-title')) !== '통과!', await page.textContent('#feedback'));
+    await page.click('#btn-menu');
+    await start('악보 보고 부르기', 3);
+    check('화음 속 내 파트: 내 성부 안내', (await page.textContent('#sc-status')).includes('테너 2'));
+    await page.click('#sc-go');
+    await sing(-1);
+    await waitResult();
+    check('내 파트를 맞게 부르면 통과', (await page.textContent('#result-title')) === '통과!', await page.textContent('#feedback'));
+    check('채점 뒤 "네 성부 함께 듣기"', (await page.textContent('#btn-replay')) === '네 성부 함께 듣기' && await page.isVisible('#btn-replay'));
+    await page.click('#btn-menu');
+    check('자유 연습에 내 성부 표시', (await page.textContent('#game-list .part-btn')).includes('테너 2'));
+    check('가로 넘침 없음(악보 게임)', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    check('오류 없음(악보 게임)', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 

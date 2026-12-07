@@ -292,3 +292,51 @@ button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   button, .ring .arc, .up .tr .gain { transition: none; }
 }
+
+/* ---------- 악보 게임 (score.js) ---------- */
+.score-box { margin-top: 12px; }
+.sc-sheet { background: #fff; border: 2px solid var(--edge); border-radius: 22px; padding: 8px 6px; box-shadow: 0 4px 0 var(--edge); }
+.sc-sheet svg { display: block; width: 100%; height: auto; }
+.sc-sheet.tap svg { cursor: pointer; touch-action: manipulation; }
+.sc-sheet.live { padding: 6px; overflow: hidden; }
+.score-fail { margin: 0; padding: 14px; font-size: 14px; color: var(--ink2); }
+.sc-tools { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.sc-step { flex: none; width: 56px; height: 52px; padding: 0; display: grid; place-items: center; }
+.sc-step svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.sc-picked { flex: 1; margin: 0; text-align: center; font-size: 15px; font-weight: 500; color: var(--ink2); }
+.sc-picked b { font-size: 22px; font-weight: 800; color: var(--tom); margin-left: 4px; }
+.sc-opts { display: grid; gap: 10px; }
+.sc-opt { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 8px; min-height: 0; border-radius: 18px; text-align: left; }
+.sc-opt > b { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--off); font-size: 15px; }
+.sc-opt > span { flex: 1; display: block; }
+.sc-opt.selected { border-color: var(--sun2); box-shadow: inset 0 -6px 0 var(--sun), 0 4px 0 var(--edge); }
+.sc-opt.selected > b { background: var(--sun); }
+.sc-opt.good { border-color: var(--mint); background: var(--mint-soft); }
+.sc-opt.good > b { background: var(--mint); }
+.sc-opt.bad { border-color: var(--amber); background: var(--amber-soft); }
+.sc-opt.bad > b { background: var(--amber); }
+.sc-opt.dim { opacity: .7; }
+.chip { min-height: 44px; padding: 6px 14px; border-radius: 999px; font-size: 15px; box-shadow: 0 3px 0 var(--edge); }
+.chip[aria-pressed="true"] { border-color: var(--tom); color: var(--tom2); background: var(--tom-soft); box-shadow: 0 3px 0 var(--tom); }
+.chip:active:not(:disabled) { transform: translateY(3px); }
+.sc-chips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+.sc-chips .chip { padding: 6px 0; }
+.sc-after { display: flex; gap: 10px; margin-top: 12px; }
+.sc-after > button { flex: 1; font-size: 15px; }
+.sc-views { display: flex; gap: 8px; margin-bottom: 10px; }
+.sc-views .chip { flex: 1; }
+.sc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.sc-stats div { background: var(--surface); border: 2px solid var(--edge); border-radius: 14px; padding: 6px 4px; text-align: center; }
+.sc-stats b { display: block; font: 800 18px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
+.sc-stats small { font-size: 12px; color: var(--ink2); }
+.sc-status { min-height: 1.5em; margin: 12px 2px; font-weight: 700; color: var(--ink2); text-align: center; }
+.sc-status.live { color: var(--tom2); }
+.sc-status.count { color: var(--tom); font-size: 28px; line-height: 1.2; }
+.sc-status.bad { color: var(--bad); }
+.sc-go { width: 100%; font-size: 1.05rem; min-height: 56px; }
+.part-list { display: grid; gap: 10px; margin-top: 14px; }
+.part-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 12px 16px; border-radius: 18px; }
+.part-opt b { font-size: 18px; font-weight: 800; }
+.part-opt span { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.part-opt[aria-pressed="true"] { border-color: var(--mint); background: var(--mint-soft); box-shadow: 0 4px 0 var(--mint2); }
+#today-part .setup-row { margin: 0; }
